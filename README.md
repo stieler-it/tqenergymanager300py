@@ -4,7 +4,7 @@ Python library to request data from TQ-Automation Energy Manager EM300 (aka B-co
 
 Usage:
 ```python
-import tqenergymanager300
+from tqenergymanager300.tqenergymanager300 import TqEnergyManagerJsonClient
 
 client = TqEnergyManagerJsonClient(
 	"192.168.251.22", "12345678", "Password"
