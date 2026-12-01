@@ -3,7 +3,7 @@ import json
 
 import requests
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; "}
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 TQDATA_ACTIVE_POWER_PURCHASE = "active_power_purchase"
 TQDATA_ACTIVE_ENERGY_PURCHASE = "active_energy_purchase"
