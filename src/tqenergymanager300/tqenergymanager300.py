@@ -15,11 +15,12 @@ TQDATA_SUPPLY_FREQUENCY = "supply_frequency"
 class TqEnergyManagerJsonClient:
     """Client to access JSON API of Energy Manager 300."""
 
-    def __init__(self, hostname, serialNumber, password):
+    def __init__(self, hostname: str, serialNumber: str, password: str) -> None:
         """Create object."""
         self.hostname = hostname
         self.serialNumber = serialNumber
         self.password = password
+        self.session = requests.Session()
 
     def login(self) -> bool:
         """Login to JSON API."""
@@ -38,9 +39,9 @@ class TqEnergyManagerJsonClient:
             "http://" + self.hostname + "/start.php", login_params, headers=HEADERS
         )
 
-        return r2.status_code == requests.codes.ok
+        return bool(r2.status_code == requests.codes.ok)
 
-    def fetch_data(self) -> dict:
+    def fetch_data(self) -> dict[str, float]:
         """Fetch data from Energy Manager."""
 
         r3 = self.session.get(
@@ -53,7 +54,7 @@ class TqEnergyManagerJsonClient:
             print("Unable to Get data :", Error_Connecting)
         em300data = json.loads(r3.text)
 
-        result = {}
+        result: dict[str, float] = {}
         # Currently we assume it is an EM300 with fields as described in the docs at
         # https://www.tq-group.com/filedownloads/files/products/automation/manuals/EM300_sensorbars/spezifikationen/TQ_EM_JSON-API.0104.pdf
         result[TQDATA_ACTIVE_POWER_PURCHASE] = em300data.pop("1-0:1.4.0*255")
