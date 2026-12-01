@@ -1,4 +1,4 @@
-.vscode
-build
-dist
-*.egg-info
+dist/
+build/
+*.egg-info/
+__pycache__/
