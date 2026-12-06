@@ -1,12 +1,16 @@
-"""Client for TQ Energy Manager JSON API."""
+"""Async client for TQ Energy Manager JSON API."""
 from __future__ import annotations
 
+import asyncio
+import json
+from types import TracebackType
 from typing import Any
 
-import requests
+import aiohttp
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 DEFAULT_TIMEOUT = 10.0
+SESSION_COOKIE = "PHPSESSID"
 
 TQDATA_ACTIVE_POWER_PURCHASE = "active_power_purchase"
 TQDATA_ACTIVE_ENERGY_PURCHASE = "active_energy_purchase"
@@ -42,11 +46,19 @@ class TqEnergyManagerResponseError(TqEnergyManagerError):
 
 
 class TqEnergyManagerJsonClient:
-    """Client to access JSON API of Energy Manager 300.
+    """Async client to access the JSON API of an Energy Manager 300.
 
-    The device keeps a server-side session. When it has expired, the device
-    answers data requests with ``{"authentication": false}``; ``fetch_data``
-    then logs in again once and retries, so callers do not handle expiry.
+    Pass an existing ``aiohttp.ClientSession`` to share connections (for
+    example the one Home Assistant provides). Without one, the client creates
+    its own session; close it with ``close()`` or use the client as an async
+    context manager.
+
+    The device keeps a server-side session identified by the ``PHPSESSID``
+    cookie. The client tracks that cookie itself instead of relying on the
+    session's cookie jar: aiohttp's default jar ignores cookies from IP
+    addresses, and a shared jar would mix devices. When the device session
+    has expired, data requests are answered with ``{"authentication": false}``;
+    ``fetch_data`` then logs in again once and retries.
     """
 
     def __init__(
@@ -54,6 +66,7 @@ class TqEnergyManagerJsonClient:
         hostname: str,
         serialNumber: str,
         password: str,
+        session: aiohttp.ClientSession | None = None,
         timeout: float = DEFAULT_TIMEOUT,
     ) -> None:
         """Create object."""
@@ -61,49 +74,87 @@ class TqEnergyManagerJsonClient:
         self.serialNumber = serialNumber
         self.password = password
         self.timeout = timeout
-        self.session = requests.Session()
+        self._session = session
+        self._close_session = False
+        self._session_id: str | None = None
         self._logged_in = False
+        self._lock = asyncio.Lock()
 
-    def _request_json(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        """Send a request and return the decoded JSON object."""
+    async def __aenter__(self) -> TqEnergyManagerJsonClient:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        """Close the HTTP session if this client created it."""
+        if self._session is not None and self._close_session:
+            await self._session.close()
+            self._session = None
+            self._close_session = False
+
+    def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None:
+            self._session = aiohttp.ClientSession()
+            self._close_session = True
+        return self._session
+
+    async def _request_json(
+        self, method: str, path: str, data: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Send a request within the device session and decode the JSON object."""
+        cookies = {SESSION_COOKIE: self._session_id} if self._session_id else None
         try:
-            response = self.session.request(
+            async with self._get_session().request(
                 method,
                 f"http://{self.hostname}/{path}",
                 headers=HEADERS,
-                timeout=self.timeout,
-                **kwargs,
-            )
-            response.raise_for_status()
-        except requests.exceptions.RequestException as err:
+                cookies=cookies,
+                data=data,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as response:
+                if (cookie := response.cookies.get(SESSION_COOKIE)) is not None:
+                    self._session_id = cookie.value
+                response.raise_for_status()
+                text = await response.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise TqEnergyManagerConnectionError(
-                f"Error communicating with {self.hostname}: {err}"
+                f"Error communicating with {self.hostname}: {err!r}"
             ) from err
         try:
-            data = response.json()
+            result = json.loads(text)
         except ValueError as err:
             raise TqEnergyManagerResponseError(
                 f"Invalid JSON from {self.hostname}/{path}"
             ) from err
-        if not isinstance(data, dict):
+        if not isinstance(result, dict):
             raise TqEnergyManagerResponseError(
-                f"Unexpected JSON from {self.hostname}/{path}: {data!r}"
+                f"Unexpected JSON from {self.hostname}/{path}: {result!r}"
             )
-        return data
+        return result
 
-    def login(self) -> None:
-        """Log in to the JSON API with a new session.
+    async def login(self) -> None:
+        """Log in to the JSON API with a new device session.
 
         Raises TqEnergyManagerAuthenticationError if the credentials are rejected,
         TqEnergyManagerConnectionError if the device cannot be reached and
         TqEnergyManagerResponseError if it answers with something unexpected.
         """
-        self.session = requests.Session()
+        async with self._lock:
+            await self._login()
+
+    async def _login(self) -> None:
+        self._session_id = None
         self._logged_in = False
 
-        # Opens the session; the device expects it before accepting the login.
-        self._request_json("GET", "start.php")
-        result = self._request_json(
+        # Opens the device session; it is expected before the login.
+        await self._request_json("GET", "start.php")
+        result = await self._request_json(
             "POST",
             "start.php",
             data={
@@ -118,30 +169,31 @@ class TqEnergyManagerJsonClient:
             )
         self._logged_in = True
 
-    def _fetch_raw(self) -> dict[str, Any] | None:
+    async def _fetch_raw(self) -> dict[str, Any] | None:
         """Return the raw data, or None if the session is not valid (anymore)."""
-        data = self._request_json("GET", "mum-webservice/data.php")
+        data = await self._request_json("GET", "mum-webservice/data.php")
         if data.get("authentication") is False:
             return None
         return data
 
-    def fetch_data(self) -> dict[str, float]:
+    async def fetch_data(self) -> dict[str, float]:
         """Fetch data from the Energy Manager, logging in when needed.
 
         Raises the same errors as ``login``.
         """
-        if not self._logged_in:
-            self.login()
-        data = self._fetch_raw()
-        if data is None:
-            # The session expired on the device: log in again and retry once.
-            self.login()
-            data = self._fetch_raw()
+        async with self._lock:
+            if not self._logged_in:
+                await self._login()
+            data = await self._fetch_raw()
             if data is None:
-                self._logged_in = False
-                raise TqEnergyManagerAuthenticationError(
-                    f"{self.hostname} rejected the session right after login"
-                )
+                # The session expired on the device: log in again and retry once.
+                await self._login()
+                data = await self._fetch_raw()
+                if data is None:
+                    self._logged_in = False
+                    raise TqEnergyManagerAuthenticationError(
+                        f"{self.hostname} rejected the session right after login"
+                    )
 
         try:
             return {key: float(data[obis]) for key, obis in _OBIS_FIELDS.items()}
