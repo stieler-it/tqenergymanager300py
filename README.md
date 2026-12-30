@@ -1,10 +1,10 @@
 # TQ-Automation Energy Manager
 
-Python library to request data from TQ-Automation Energy Manager EM100, EM210, EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR) and EM420.
+Python library to request data from TQ-Automation Energy Manager EM100, EM210, EM300 and EM420.
 
 The client is async and based on `aiohttp`.
 
-Usage:
+Usage (see [Devices](#devices) for the client that fits your device):
 ```python
 import asyncio
 
@@ -30,35 +30,59 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### Energy Manager EM100 and EM210
+`fetch_data()` returns a dictionary with these values:
 
-Both use the same API and login as the EM300. The EM100 only measures purchase,
-so its result has no `active_power_feedin` and `active_energy_feedin`.
-Support for both follows the specification and is not tested on a real device.
+| Key | Unit |
+| --- | --- |
+| `active_power_purchase` | W |
+| `active_energy_purchase` | Wh |
+| `active_power_feedin` | W |
+| `active_energy_feedin` | Wh |
+| `supply_frequency` | Hz |
 
-### Energy Manager EM420
+## Devices
 
-The EM420 has a different API. Use `TqEnergyManagerTokenClient` with an access
-token instead of the serial number and password. Create and authorize the token
-in the web interface of the device (Profile > Access tokens):
+### EM100
+
+- Client: `TqEnergyManagerJsonClient` with serial number and password.
+- Only measures purchase: the result has no `active_power_feedin` and
+  `active_energy_feedin`.
+- Follows the specification, not tested on a real device.
+
+### EM210
+
+- Client: `TqEnergyManagerJsonClient` with serial number and password.
+- Returns all values.
+- Follows the specification, not tested on a real device.
+
+### EM300
+
+- Client: `TqEnergyManagerJsonClient` with serial number and password.
+- Returns all values.
+- Also sold as B-control Energy Manager EM-300 and Kostal EM300LR.
+
+### EM420
+
+- Client: `TqEnergyManagerTokenClient` with an access token. Create and authorize
+  the token in the web interface of the device (Profile > Access tokens).
+- Returns all values.
+- Checked against data recorded from a device with software 3.5.0.
 
 ```python
 async with TqEnergyManagerTokenClient("192.168.251.22", "eyJ...") as client:
     print(await client.fetch_data())
 ```
 
-It returns the same keys and units (W, Wh, Hz) and raises the same errors.
-EM420 support is checked against data recorded from a device with software 3.5.0.
-
-### Sessions and errors
+## Sessions and errors
 
 To reuse connections, pass your own `aiohttp.ClientSession` as `session=`. The
-client then never closes it. The device session cookie (`PHPSESSID`) is tracked
+client then never closes it. With
+`TqEnergyManagerJsonClient`, the device session cookie (`PHPSESSID`) is tracked
 by the client itself, so the session's cookie jar is not needed: aiohttp's
 default jar ignores cookies from IP addresses, and a shared jar could mix up
 several devices.
 
-`fetch_data()` logs in on first use and logs in again automatically when the
+`fetch_data()` of this client logs in on first use and logs in again automatically when the
 device reports that the session expired. Call `login()` yourself only to check
 credentials up front. Concurrent calls on one client are serialized.
 
@@ -70,21 +94,21 @@ Errors (all subclasses of `TqEnergyManagerError`):
 | `TqEnergyManagerAuthenticationError` | Serial number and password, or access token, rejected |
 | `TqEnergyManagerResponseError` | Malformed or incomplete payload |
 
-### Upgrading from tqenergymanager300 3.x
+## Upgrading from tqenergymanager300 3.x
 
 The package was called `tqenergymanager300` before it supported the EM420. That
 package gets no further updates. Install `tqenergymanager` instead and change the
 import from `tqenergymanager300` to `tqenergymanager`. The classes and their
 behavior are the same.
 
-### Upgrading from 2.x
+## Upgrading from 2.x
 
 The client is async now: `await client.login()` and `await client.fetch_data()`.
 It uses `aiohttp` instead of `requests` and accepts an optional `session`.
 Close a client without an injected session with `await client.close()` or use
 it as an async context manager. Python 3.10 or newer is required.
 
-### Upgrading from 1.x
+## Upgrading from 1.x
 
 `login()` no longer returns `False` on failure; it raises one of the errors
 above. `fetch_data()` no longer needs a prior `login()` and raises these errors
