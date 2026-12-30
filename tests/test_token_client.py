@@ -4,7 +4,9 @@ The payloads follow the examples in the specifications of TQ-Systems.
 """
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -172,3 +174,18 @@ async def test_malformed_payload(device, kind, body) -> None:
     async with TqEnergyManagerTokenClient(host, TOKEN) as client:
         with pytest.raises(TqEnergyManagerResponseError):
             await client.fetch_data()
+
+
+async def test_real_device_data(device) -> None:
+    """Data of an EM420 with software 3.5.0, from ha-tq-energymanager issue 3."""
+    fake, host = device
+    recorded = Path(__file__).with_name("em420_3.5.0.json").read_text("utf-8")
+    fake.override = json.loads(recorded)
+    async with TqEnergyManagerTokenClient(host, TOKEN) as client:
+        assert await client.fetch_data() == {
+            "active_power_purchase": 29.9,
+            "active_energy_purchase": 14964156.0,
+            "active_power_feedin": 0.0,
+            "active_energy_feedin": 19419317.7,
+            "supply_frequency": 50.018,
+        }

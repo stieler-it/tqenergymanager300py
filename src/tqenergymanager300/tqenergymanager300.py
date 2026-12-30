@@ -357,8 +357,8 @@ class TqEnergyManagerTokenClient(_BaseClient):
             raise TqEnergyManagerResponseError(
                 f"Missing or invalid measurement in data from {self.hostname}: {err!r}"
             ) from err
-        # The specification says Hz, but the device may count in mHz as it does
-        # on Modbus. No grid runs at 1000 Hz, so the magnitude is unambiguous.
+        # Software 3.5.0 describes the frequency as mHz, but the specifications say
+        # Hz. In case older software sends mHz labelled as Hz, go by the magnitude.
         if result[TQDATA_SUPPLY_FREQUENCY] > 1000:
             result[TQDATA_SUPPLY_FREQUENCY] = round(
                 result[TQDATA_SUPPLY_FREQUENCY] / 1000, 3

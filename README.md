@@ -42,8 +42,7 @@ async with TqEnergyManagerTokenClient("192.168.251.22", "eyJ...") as client:
 ```
 
 It returns the same keys and units (W, Wh, Hz) and raises the same errors.
-EM420 support follows the specifications of TQ-Systems and has not been
-confirmed on a real device yet.
+EM420 support is checked against data recorded from a device with software 3.5.0.
 
 ### Sessions and errors
 
