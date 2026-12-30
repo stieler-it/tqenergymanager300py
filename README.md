@@ -1,6 +1,6 @@
 # TQ-Automation Energy Manager
 
-Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR) and EM420.
+Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR), EM100, EM210 and EM420.
 
 The client is async and based on `aiohttp`.
 
@@ -29,6 +29,12 @@ async def main() -> None:
 
 asyncio.run(main())
 ```
+
+### Energy Manager EM100 and EM210
+
+Both use the same API and login as the EM300. The EM100 only measures purchase,
+so its result has no `active_power_feedin` and `active_energy_feedin`.
+Support for both follows the specification and is not tested on a real device.
 
 ### Energy Manager EM420
 

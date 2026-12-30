@@ -1,4 +1,4 @@
-"""Async client for TQ-Automation Energy Manager 300 and 420 JSON API."""
+"""Async client for TQ-Automation Energy Manager 100, 210, 300 and 420 JSON API."""
 from .client import (
     TQDATA_ACTIVE_ENERGY_FEEDIN,
     TQDATA_ACTIVE_ENERGY_PURCHASE,
