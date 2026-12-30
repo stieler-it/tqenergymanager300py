@@ -130,6 +130,19 @@ async def test_fetch_logs_in_first(device, make_client) -> None:
     assert fake.logins == 1
 
 
+async def test_em100_has_no_feedin(device, make_client) -> None:
+    fake, host = device
+    data = {k: v for k, v in DATA.items() if ":2." not in k}
+    fake.data_override = lambda: web.json_response(data)
+    client = await make_client(host)
+
+    assert await client.fetch_data() == {
+        "active_power_purchase": 123.4,
+        "active_energy_purchase": 5000.0,
+        "supply_frequency": 50.01,
+    }
+
+
 async def test_fetch_reuses_device_session(device, make_client) -> None:
     fake, host = device
     client = await make_client(host)
@@ -250,6 +263,10 @@ async def test_http_error_does_not_relogin(device, make_client) -> None:
         "<html>not json</html>",
         '["not", "a", "dict"]',
         '{"1-0:1.4.0*255": 1}',
+        # Data interface switched off
+        '{"serial": "12345678", "status": 0}',
+        '{"1-0:1.4.0*255": 1, "1-0:1.8.0*255": 1, "1-0:2.4.0*255": "n/a",'
+        ' "1-0:2.8.0*255": 1, "1-0:14.4.0*255": 1}',
         '{"1-0:1.4.0*255": "n/a", "1-0:1.8.0*255": 1, "1-0:2.4.0*255": 1,'
         ' "1-0:2.8.0*255": 1, "1-0:14.4.0*255": 1}',
     ],

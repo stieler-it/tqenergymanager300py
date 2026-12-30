@@ -18,7 +18,7 @@ TQDATA_ACTIVE_POWER_FEEDIN = "active_power_feedin"
 TQDATA_ACTIVE_ENERGY_FEEDIN = "active_energy_feedin"
 TQDATA_SUPPLY_FREQUENCY = "supply_frequency"
 
-# OBIS codes of an EM300 as described in the docs at
+# OBIS codes of an EM100, EM210 and EM300 as described in the docs at
 # https://www.tq-group.com/filedownloads/files/products/automation/manuals/EM300_sensorbars/spezifikationen/TQ_EM_JSON-API.0104.pdf
 _OBIS_FIELDS = {
     TQDATA_ACTIVE_POWER_PURCHASE: "1-0:1.4.0*255",
@@ -27,6 +27,9 @@ _OBIS_FIELDS = {
     TQDATA_ACTIVE_ENERGY_FEEDIN: "1-0:2.8.0*255",
     TQDATA_SUPPLY_FREQUENCY: "1-0:14.4.0*255",
 }
+
+# Not measured by an EM100
+_OPTIONAL_FIELDS = {TQDATA_ACTIVE_POWER_FEEDIN, TQDATA_ACTIVE_ENERGY_FEEDIN}
 
 # Known locations of the token based API of an EM420, see
 # https://tq-group.com/filedownloads/files/products/automation_new/spezifikationen/de/EM420/EM420.TPB.JSON.TQ-Systems.v2.4.0.pdf
@@ -143,7 +146,7 @@ class _BaseClient:
 
 
 class TqEnergyManagerJsonClient(_BaseClient):
-    """Async client to access the JSON API of an Energy Manager 300.
+    """Async client to access the JSON API of an Energy Manager 100, 210 or 300.
 
     Pass an existing ``aiohttp.ClientSession`` to share connections (for
     example the one Home Assistant provides). Without one, the client creates
@@ -226,6 +229,8 @@ class TqEnergyManagerJsonClient(_BaseClient):
     async def fetch_data(self) -> dict[str, float]:
         """Fetch data from the Energy Manager, logging in when needed.
 
+        The feed-in values are left out if the device does not measure them.
+
         Raises the same errors as ``login``.
         """
         async with self._lock:
@@ -243,7 +248,11 @@ class TqEnergyManagerJsonClient(_BaseClient):
                     )
 
         try:
-            return {key: float(data[obis]) for key, obis in _OBIS_FIELDS.items()}
+            return {
+                key: float(data[obis])
+                for key, obis in _OBIS_FIELDS.items()
+                if obis in data or key not in _OPTIONAL_FIELDS
+            }
         except (KeyError, TypeError, ValueError) as err:
             raise TqEnergyManagerResponseError(
                 f"Missing or invalid measurement in data from {self.hostname}: {err!r}"
