@@ -1,4 +1,4 @@
-# TQ-Automation Energy Manager 300
+# TQ-Automation Energy Manager
 
 Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR) and EM420.
 
@@ -8,7 +8,7 @@ Usage:
 ```python
 import asyncio
 
-from tqenergymanager300 import (
+from tqenergymanager import (
     TqEnergyManagerAuthenticationError,
     TqEnergyManagerError,
     TqEnergyManagerJsonClient,
@@ -63,6 +63,13 @@ Errors (all subclasses of `TqEnergyManagerError`):
 | `TqEnergyManagerConnectionError` | Device unreachable, timeout or HTTP error |
 | `TqEnergyManagerAuthenticationError` | Serial number and password, or access token, rejected |
 | `TqEnergyManagerResponseError` | Malformed or incomplete payload |
+
+### Upgrading from tqenergymanager300 3.x
+
+The package was called `tqenergymanager300` before it supported the EM420. That
+package gets no further updates. Install `tqenergymanager` instead and change the
+import from `tqenergymanager300` to `tqenergymanager`. The classes and their
+behavior are the same.
 
 ### Upgrading from 2.x
 
