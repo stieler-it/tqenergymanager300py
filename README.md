@@ -1,6 +1,6 @@
-# TQ-Automation Energy Manager 300
+# TQ-Automation Energy Manager
 
-Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR).
+Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR) and EM420.
 
 The client is async and based on `aiohttp`.
 
@@ -8,7 +8,7 @@ Usage:
 ```python
 import asyncio
 
-from tqenergymanager300 import (
+from tqenergymanager import (
     TqEnergyManagerAuthenticationError,
     TqEnergyManagerError,
     TqEnergyManagerJsonClient,
@@ -30,6 +30,22 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+### Energy Manager EM420
+
+The EM420 has a different API. Use `TqEnergyManagerTokenClient` with an access
+token instead of the serial number and password. Create and authorize the token
+in the web interface of the device (Profile > Access tokens):
+
+```python
+async with TqEnergyManagerTokenClient("192.168.251.22", "eyJ...") as client:
+    print(await client.fetch_data())
+```
+
+It returns the same keys and units (W, Wh, Hz) and raises the same errors.
+EM420 support is checked against data recorded from a device with software 3.5.0.
+
+### Sessions and errors
+
 To reuse connections, pass your own `aiohttp.ClientSession` as `session=`. The
 client then never closes it. The device session cookie (`PHPSESSID`) is tracked
 by the client itself, so the session's cookie jar is not needed: aiohttp's
@@ -45,8 +61,15 @@ Errors (all subclasses of `TqEnergyManagerError`):
 | Exception | Meaning |
 | --- | --- |
 | `TqEnergyManagerConnectionError` | Device unreachable, timeout or HTTP error |
-| `TqEnergyManagerAuthenticationError` | Serial number or password rejected |
+| `TqEnergyManagerAuthenticationError` | Serial number and password, or access token, rejected |
 | `TqEnergyManagerResponseError` | Malformed or incomplete payload |
+
+### Upgrading from tqenergymanager300 3.x
+
+The package was called `tqenergymanager300` before it supported the EM420. That
+package gets no further updates. Install `tqenergymanager` instead and change the
+import from `tqenergymanager300` to `tqenergymanager`. The classes and their
+behavior are the same.
 
 ### Upgrading from 2.x
 

@@ -30,7 +30,7 @@ jobs:
     if: github.event_name == 'release'
     environment:
       name: pypi
-      url: https://pypi.org/p/tqenergymanager300
+      url: https://pypi.org/p/tqenergymanager
     permissions:
       id-token: write  # required for PyPI trusted publishing
     steps:
