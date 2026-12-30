@@ -1,11 +1,15 @@
-"""Tests for the Energy Manager client."""
+"""Tests for the async Energy Manager client against a fake device."""
 from __future__ import annotations
 
+import asyncio
+import secrets
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
-from unittest.mock import MagicMock, patch
 
+import aiohttp
 import pytest
-import requests
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from tqenergymanager300 import (
     TqEnergyManagerAuthenticationError,
@@ -14,13 +18,15 @@ from tqenergymanager300 import (
     TqEnergyManagerResponseError,
 )
 
+SERIAL = "12345678"
+PASSWORD = "secret"
 DATA = {
     "1-0:1.4.0*255": 123.4,
     "1-0:1.8.0*255": 5000,
     "1-0:2.4.0*255": 0,
     "1-0:2.8.0*255": 250.5,
     "1-0:14.4.0*255": 50.01,
-    "serial": "12345678",
+    "serial": SERIAL,
 }
 EXPECTED = {
     "active_power_purchase": 123.4,
@@ -29,167 +35,231 @@ EXPECTED = {
     "active_energy_feedin": 250.5,
     "supply_frequency": 50.01,
 }
-NOT_AUTHENTICATED = {"authentication": False}
-START = {"serial": "12345678", "auth_mode": "pass", "authentication": False}
-LOGIN_OK = {"serial": "12345678", "authentication": True}
-
-
-def _response(payload: Any, status: int = 200) -> MagicMock:
-    response = MagicMock(spec=requests.Response)
-    response.status_code = status
-    if isinstance(payload, Exception):
-        response.json.side_effect = payload
-    else:
-        response.json.return_value = payload
-    if status >= 400:
-        response.raise_for_status.side_effect = requests.exceptions.HTTPError(status)
-    return response
 
 
 class FakeDevice:
-    """Answer requests by (method, path) from queued responses."""
+    """Mimic the session handling of an EM300 (firmware 2.04).
+
+    Every response without a known PHPSESSID cookie starts a new session.
+    Unauthenticated data requests get HTTP 200 with {"authentication": false}.
+    """
 
     def __init__(self) -> None:
-        self.queue: dict[tuple[str, str], list[Any]] = {}
-        self.calls: list[tuple[str, str]] = []
+        self.sessions: dict[str, bool] = {}
+        self.logins = 0
+        self.data_requests = 0
+        self.password = PASSWORD
+        self.data_override: Callable[[], web.StreamResponse] | None = None
+        self.delay = 0.0
 
-    def add(self, method: str, path: str, *results: Any) -> None:
-        self.queue.setdefault((method, path), []).extend(results)
+    def _session(
+        self, request: web.Request, response: web.StreamResponse
+    ) -> str:
+        sid = request.cookies.get("PHPSESSID")
+        if sid not in self.sessions:
+            sid = secrets.token_hex(16)
+            self.sessions[sid] = False
+            response.set_cookie("PHPSESSID", sid, path="/")
+        return sid
 
-    def request(self, method: str, url: str, **kwargs: Any) -> MagicMock:
-        path = url.split("/", 3)[3]
-        self.calls.append((method, path))
-        result = self.queue[(method, path)].pop(0)
-        if isinstance(result, requests.exceptions.RequestException):
-            raise result
-        if isinstance(result, MagicMock):
-            return result
-        return _response(result)
+    def expire_sessions(self) -> None:
+        self.sessions.clear()
 
-    def count(self, method: str, path: str) -> int:
-        return self.calls.count((method, path))
+    async def start(self, request: web.Request) -> web.Response:
+        response = web.json_response({})
+        sid = self._session(request, response)
+        if request.method == "POST":
+            self.logins += 1
+            form = await request.post()
+            ok = form.get("login") == SERIAL and form.get("password") == self.password
+            self.sessions[sid] = ok
+        response.text = web.json_response(
+            {"serial": SERIAL, "auth_mode": "pass", "authentication": self.sessions[sid]}
+        ).text
+        return response
+
+    async def data(self, request: web.Request) -> web.StreamResponse:
+        self.data_requests += 1
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        response = web.json_response({})
+        sid = self._session(request, response)
+        if not self.sessions[sid]:
+            response.text = '{"authentication":false}'
+            return response
+        if self.data_override is not None:
+            return self.data_override()
+        response.text = web.json_response(DATA).text
+        return response
 
 
 @pytest.fixture
-def device():
+async def device() -> AsyncIterator[tuple[FakeDevice, str]]:
     fake = FakeDevice()
-    with patch.object(requests.Session, "request", side_effect=fake.request):
-        yield fake
+    app = web.Application()
+    app.router.add_route("*", "/start.php", fake.start)
+    app.router.add_get("/mum-webservice/data.php", fake.data)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    yield fake, f"127.0.0.1:{server.port}"
+    await server.close()
+
+
+ClientFactory = Callable[..., Awaitable[TqEnergyManagerJsonClient]]
 
 
 @pytest.fixture
-def client() -> TqEnergyManagerJsonClient:
-    return TqEnergyManagerJsonClient("em300", "12345678", "secret", timeout=1)
+async def make_client() -> AsyncIterator[ClientFactory]:
+    clients: list[TqEnergyManagerJsonClient] = []
+
+    async def _make(host: str, **kwargs: Any) -> TqEnergyManagerJsonClient:
+        client = TqEnergyManagerJsonClient(host, SERIAL, PASSWORD, **kwargs)
+        clients.append(client)
+        return client
+
+    yield _make
+    for client in clients:
+        await client.close()
 
 
-def _expect_login(device: FakeDevice, result: Any = LOGIN_OK) -> None:
-    device.add("GET", "start.php", START)
-    device.add("POST", "start.php", result)
+async def test_fetch_logs_in_first(device, make_client) -> None:
+    fake, host = device
+    client = await make_client(host)
+
+    assert await client.fetch_data() == EXPECTED
+    assert fake.logins == 1
 
 
-def test_fetch_logs_in_first(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    device.add("GET", "mum-webservice/data.php", DATA)
+async def test_fetch_reuses_device_session(device, make_client) -> None:
+    fake, host = device
+    client = await make_client(host)
 
-    assert client.fetch_data() == EXPECTED
-    assert device.count("POST", "start.php") == 1
-
-
-def test_fetch_reuses_session(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    device.add("GET", "mum-webservice/data.php", DATA, DATA)
-
-    client.fetch_data()
-    client.fetch_data()
-    assert device.count("POST", "start.php") == 1
+    await client.fetch_data()
+    await client.fetch_data()
+    assert fake.logins == 1
+    assert fake.data_requests == 2
 
 
-def test_expired_session_is_recovered(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    _expect_login(device)
-    device.add("GET", "mum-webservice/data.php", DATA, NOT_AUTHENTICATED, DATA)
+async def test_expired_session_is_recovered(device, make_client) -> None:
+    fake, host = device
+    client = await make_client(host)
+    await client.fetch_data()
 
-    client.fetch_data()
-    assert client.fetch_data() == EXPECTED
-    assert device.count("POST", "start.php") == 2
+    fake.expire_sessions()
+    assert await client.fetch_data() == EXPECTED
+    assert fake.logins == 2
 
 
-def test_relogin_rejected(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    _expect_login(device, {"authentication": False})
-    device.add("GET", "mum-webservice/data.php", DATA, NOT_AUTHENTICATED)
+async def test_relogin_rejected(device, make_client) -> None:
+    fake, host = device
+    client = await make_client(host)
+    await client.fetch_data()
 
-    client.fetch_data()
+    fake.expire_sessions()
+    fake.password = "changed"
     with pytest.raises(TqEnergyManagerAuthenticationError):
-        client.fetch_data()
+        await client.fetch_data()
 
 
-def test_session_rejected_right_after_login(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    _expect_login(device)
-    device.add("GET", "mum-webservice/data.php", NOT_AUTHENTICATED, NOT_AUTHENTICATED)
+async def test_login_rejected(device, make_client) -> None:
+    fake, host = device
+    fake.password = "other"
+    client = await make_client(host)
 
     with pytest.raises(TqEnergyManagerAuthenticationError):
-        client.fetch_data()
-    assert device.count("POST", "start.php") == 2
-
-
-@pytest.mark.parametrize("result", [{"authentication": False}, {}, START])
-def test_login_rejected(device: FakeDevice, client, result) -> None:
-    _expect_login(device, result)
+        await client.login()
     with pytest.raises(TqEnergyManagerAuthenticationError):
-        client.login()
+        await client.fetch_data()
 
 
-def test_connection_error_does_not_relogin(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    device.add(
-        "GET", "mum-webservice/data.php", DATA, requests.exceptions.ConnectTimeout()
-    )
+async def test_shared_session_with_default_cookie_jar(device, make_client) -> None:
+    """An injected session's jar ignores cookies from IPs; the client copes."""
+    fake, host = device
+    async with aiohttp.ClientSession() as session:
+        client = await make_client(host, session=session)
+        await client.fetch_data()
+        await client.fetch_data()
+        assert len(session.cookie_jar) == 0
+        assert not session.closed
+        await client.close()
+        assert not session.closed
+    assert fake.logins == 1
 
-    client.fetch_data()
+
+async def test_two_devices_on_one_session_do_not_mix(device, make_client) -> None:
+    fake, host = device
+    async with aiohttp.ClientSession() as session:
+        first = await make_client(host, session=session)
+        second = await make_client(host, session=session)
+        await first.fetch_data()
+        await second.fetch_data()
+        await first.fetch_data()
+        await second.fetch_data()
+    assert fake.logins == 2
+
+
+async def test_concurrent_fetches_log_in_once(device, make_client) -> None:
+    fake, host = device
+    client = await make_client(host)
+
+    results = await asyncio.gather(*(client.fetch_data() for _ in range(5)))
+    assert results == [EXPECTED] * 5
+    assert fake.logins == 1
+
+
+async def test_own_session_is_closed(device) -> None:
+    _, host = device
+    async with TqEnergyManagerJsonClient(host, SERIAL, PASSWORD) as client:
+        await client.fetch_data()
+        session = client._session
+        assert session is not None
+    assert session.closed
+
+
+async def test_unreachable_device(make_client) -> None:
+    client = await make_client("127.0.0.1:1", timeout=2)
     with pytest.raises(TqEnergyManagerConnectionError):
-        client.fetch_data()
-    assert device.count("POST", "start.php") == 1
+        await client.fetch_data()
 
 
-def test_http_error(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    device.add("GET", "mum-webservice/data.php", _response({}, status=500))
+async def test_timeout(device, make_client) -> None:
+    fake, host = device
+    client = await make_client(host, timeout=0.2)
+    await client.fetch_data()
+
+    fake.delay = 1
     with pytest.raises(TqEnergyManagerConnectionError):
-        client.fetch_data()
+        await client.fetch_data()
+    assert fake.logins == 1
 
 
-def test_login_connection_error(device: FakeDevice, client) -> None:
-    device.add("GET", "start.php", requests.exceptions.ConnectionError())
+async def test_http_error_does_not_relogin(device, make_client) -> None:
+    fake, host = device
+    client = await make_client(host)
+    await client.fetch_data()
+
+    fake.data_override = lambda: web.Response(status=500)
     with pytest.raises(TqEnergyManagerConnectionError):
-        client.login()
+        await client.fetch_data()
+    assert fake.logins == 1
 
 
 @pytest.mark.parametrize(
-    "payload",
+    "body",
     [
-        ValueError("Expecting value"),
-        ["not", "a", "dict"],
-        {"1-0:1.4.0*255": 1},
-        dict(DATA, **{"1-0:1.4.0*255": "n/a"}),
+        "<html>not json</html>",
+        '["not", "a", "dict"]',
+        '{"1-0:1.4.0*255": 1}',
+        '{"1-0:1.4.0*255": "n/a", "1-0:1.8.0*255": 1, "1-0:2.4.0*255": 1,'
+        ' "1-0:2.8.0*255": 1, "1-0:14.4.0*255": 1}',
     ],
 )
-def test_malformed_payload_does_not_relogin(
-    device: FakeDevice, client, payload
-) -> None:
-    _expect_login(device)
-    device.add("GET", "mum-webservice/data.php", DATA, _response(payload))
+async def test_malformed_payload_does_not_relogin(device, make_client, body) -> None:
+    fake, host = device
+    client = await make_client(host)
+    await client.fetch_data()
 
-    client.fetch_data()
+    fake.data_override = lambda: web.Response(text=body)
     with pytest.raises(TqEnergyManagerResponseError):
-        client.fetch_data()
-    assert device.count("POST", "start.php") == 1
-
-
-def test_requests_use_timeout(device: FakeDevice, client) -> None:
-    _expect_login(device)
-    device.add("GET", "mum-webservice/data.php", DATA)
-    with patch.object(requests.Session, "request", wraps=device.request) as req:
-        client.fetch_data()
-    assert all(call.kwargs["timeout"] == 1 for call in req.call_args_list)
+        await client.fetch_data()
+    assert fake.logins == 1
