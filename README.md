@@ -2,6 +2,9 @@
 
 Python library to request data from TQ-Automation Energy Manager EM100, EM210, EM300 and EM420.
 
+The EM100, EM210 and EM300 are also known as B-control Energy Manager, and the
+EM300 as Kostal EM300LR.
+
 The client is async and based on `aiohttp`.
 
 Usage (see [Devices](#devices) for the client that fits your device):
@@ -47,12 +50,14 @@ asyncio.run(main())
 - Client: `TqEnergyManagerJsonClient` with serial number and password.
 - Only measures purchase: the result has no `active_power_feedin` and
   `active_energy_feedin`.
+- Also sold as B-control Energy Manager EM100.
 - Follows the specification, not tested on a real device.
 
 ### EM210
 
 - Client: `TqEnergyManagerJsonClient` with serial number and password.
 - Returns all values.
+- Also sold as B-control Energy Manager EM210.
 - Follows the specification, not tested on a real device.
 
 ### EM300
@@ -82,9 +87,9 @@ by the client itself, so the session's cookie jar is not needed: aiohttp's
 default jar ignores cookies from IP addresses, and a shared jar could mix up
 several devices.
 
-`fetch_data()` of this client logs in on first use and logs in again automatically when the
-device reports that the session expired. Call `login()` yourself only to check
-credentials up front. Concurrent calls on one client are serialized.
+`fetch_data()` of this client logs in on first use and logs in again
+automatically when the device reports that the session expired. Call `login()`
+yourself only to check credentials up front. Concurrent calls on one client are serialized.
 
 Errors (all subclasses of `TqEnergyManagerError`):
 
