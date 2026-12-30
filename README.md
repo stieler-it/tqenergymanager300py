@@ -1,6 +1,6 @@
 # TQ-Automation Energy Manager 300
 
-Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR).
+Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR) and EM420.
 
 The client is async and based on `aiohttp`.
 
@@ -30,6 +30,23 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+### Energy Manager EM420
+
+The EM420 has a different API. Use `TqEnergyManagerTokenClient` with an access
+token instead of the serial number and password. Create and authorize the token
+in the web interface of the device (Profile > Access tokens):
+
+```python
+async with TqEnergyManagerTokenClient("192.168.251.22", "eyJ...") as client:
+    print(await client.fetch_data())
+```
+
+It returns the same keys and units (W, Wh, Hz) and raises the same errors.
+EM420 support follows the specifications of TQ-Systems and has not been
+confirmed on a real device yet.
+
+### Sessions and errors
+
 To reuse connections, pass your own `aiohttp.ClientSession` as `session=`. The
 client then never closes it. The device session cookie (`PHPSESSID`) is tracked
 by the client itself, so the session's cookie jar is not needed: aiohttp's
@@ -45,7 +62,7 @@ Errors (all subclasses of `TqEnergyManagerError`):
 | Exception | Meaning |
 | --- | --- |
 | `TqEnergyManagerConnectionError` | Device unreachable, timeout or HTTP error |
-| `TqEnergyManagerAuthenticationError` | Serial number or password rejected |
+| `TqEnergyManagerAuthenticationError` | Serial number and password, or access token, rejected |
 | `TqEnergyManagerResponseError` | Malformed or incomplete payload |
 
 ### Upgrading from 2.x

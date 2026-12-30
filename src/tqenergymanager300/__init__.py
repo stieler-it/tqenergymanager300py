@@ -1,10 +1,11 @@
-"""Async client for TQ-Automation Energy Manager 300 JSON API."""
+"""Async client for TQ-Automation Energy Manager 300 and 420 JSON API."""
 from .tqenergymanager300 import (
     TqEnergyManagerAuthenticationError,
     TqEnergyManagerConnectionError,
     TqEnergyManagerError,
     TqEnergyManagerJsonClient,
     TqEnergyManagerResponseError,
+    TqEnergyManagerTokenClient,
 )
 
 __all__ = [
@@ -13,4 +14,5 @@ __all__ = [
     "TqEnergyManagerError",
     "TqEnergyManagerJsonClient",
     "TqEnergyManagerResponseError",
+    "TqEnergyManagerTokenClient",
 ]
