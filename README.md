@@ -1,6 +1,6 @@
 # TQ-Automation Energy Manager
 
-Python library to request data from TQ-Automation Energy Manager EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR), EM100, EM210 and EM420.
+Python library to request data from TQ-Automation Energy Manager EM100, EM210, EM300 (aka B-control Energy Manager EM-300 aka Kostal EM300LR) and EM420.
 
 The client is async and based on `aiohttp`.
 
